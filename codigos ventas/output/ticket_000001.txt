@@ -1,0 +1,21 @@
+          SUPERMERCADO  ADA
+       BOLETA DE VENTA ELECTRONICA
+----------------------------------------------
+Boleta N: 000001
+Fecha  : 2026-10-05 09:33:34
+Cliente: Cliente general
+----------------------------------------------
+Cant Producto                P.Unit   Importe
+11   Arroz extra 1 kg          4.50     49.50
+----------------------------------------------
+Subtotal                              S/ 49.50
+  Promo 3x2: Arroz extra 1 kg x3     -S/ 13.50
+TOTAL                                 S/ 36.00
+Op. gravada (base imponible)          S/ 30.51
+IGV 18% incluido                       S/ 5.49
+----------------------------------------------
+Medio de pago: Efectivo
+Recibido: S/ 50.00
+Vuelto : S/ 14.00
+----------------------------------------------
+        Gracias por su compra!
