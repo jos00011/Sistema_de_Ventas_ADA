@@ -1,0 +1,24 @@
+          SUPERMERCADO  ADA
+       BOLETA DE VENTA ELECTRONICA
+----------------------------------------------
+Boleta N: 000002
+Fecha  : 2026-10-05 15:59:44
+Cliente: Cliente general
+----------------------------------------------
+Cant Producto                P.Unit   Importe
+1    Aceite vegetal 1 L       10.90     10.90
+1    Tomate 1 kg               4.50      4.50
+1    Atun en lata              6.50      6.50
+1    Cebolla roja 1 kg         3.50      3.50
+1    Jabon de tocador          2.50      2.50
+----------------------------------------------
+Subtotal                              S/ 27.90
+TOTAL                                 S/ 27.90
+Op. gravada (base imponible)          S/ 23.64
+IGV 18% incluido                       S/ 4.26
+----------------------------------------------
+Medio de pago: Efectivo
+Recibido: S/ 30.00
+Vuelto : S/ 2.10
+----------------------------------------------
+        Gracias por su compra!

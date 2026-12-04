@@ -1,0 +1,20 @@
+          SUPERMERCADO  ADA
+       BOLETA DE VENTA ELECTRONICA
+----------------------------------------------
+Boleta N: 000003
+Fecha  : 2026-12-03 15:48:59
+Cliente: Cliente general
+----------------------------------------------
+Cant Producto                P.Unit   Importe
+1    Gaseosa 2 L               9.50      9.50
+----------------------------------------------
+Subtotal                               S/ 9.50
+TOTAL                                  S/ 9.50
+Op. gravada (base imponible)           S/ 8.05
+IGV 18% incluido                       S/ 1.45
+----------------------------------------------
+Medio de pago: Efectivo
+Recibido: S/ 20.00
+Vuelto : S/ 10.50
+----------------------------------------------
+        Gracias por su compra!

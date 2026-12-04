@@ -1,3 +1,4 @@
+// Complejidad: carrito O(k), reportes O(n + p log p); espacio O(n+p). Sílabo ADA semanas 7-10: estructuras, búsqueda y optimización voraz. Correctitud: se valida stock e inventario antes de consultar o modificar.
 #include "venta.h"
 #include <cmath>
 #include <cstdio>
@@ -45,6 +46,26 @@ const Cliente* buscarCliente(int id) {
     for (const Cliente& c : listaClientes()) if (c.id == id) return &c;
     return nullptr;
 }
+
+bool guardarClientes(const char* ruta) {
+    FILE* f=std::fopen(ruta,"wb"); if(!f)return false;
+    const char magia[4]={'S','M','C','1'}; const unsigned version=1; const unsigned cantidad=(unsigned)listaClientes().size();
+    bool ok=std::fwrite(magia,1,4,f)==4 && std::fwrite(&version,sizeof(version),1,f)==1 && std::fwrite(&cantidad,sizeof(cantidad),1,f)==1;
+    for(const Cliente& c:listaClientes()) if(ok) ok=std::fwrite(&c,sizeof(c),1,f)==1;
+    if(std::fclose(f)!=0) ok=false;
+    return ok;
+}
+bool cargarClientes(const char* ruta) {
+    FILE* f=std::fopen(ruta,"rb"); if(!f){ listaClientes(); return guardarClientes(ruta); }
+    char magia[4]; unsigned version=0,cantidad=0;
+    bool ok=std::fread(magia,1,4,f)==4 && std::fread(&version,sizeof(version),1,f)==1 && std::fread(&cantidad,sizeof(cantidad),1,f)==1 && std::memcmp(magia,"SMC1",4)==0 && version==1 && cantidad<=10000;
+    std::vector<Cliente> nuevos; Cliente c;
+    for(unsigned i=0;ok&&i<cantidad;i++){ok=std::fread(&c,sizeof(c),1,f)==1; if(ok){c.nombre[sizeof(c.nombre)-1]='\0'; nuevos.push_back(c);}}
+    if(std::fclose(f)!=0)ok=false;
+    if(ok&&!nuevos.empty())listaClientes().swap(nuevos);
+    return ok;
+}
+std::string nombreProductoSeguro(const Inventario& inv,int id) { int i=inv.indicePorId(id); return i>=0&&(size_t)i<inv.productos.size()?inv.productos[(size_t)i].nombre:"(producto eliminado)"; }
 
 bool validarCredito(const Cliente& c, long long totalC, std::string& motivo) {
     if (c.id <= 0) { motivo = "El credito requiere un cliente registrado (ID > 0)."; return false; }
@@ -119,7 +140,7 @@ Totales calcularTotalVoraz(const Carrito& carrito, const Inventario& inv) {
     std::vector<LineaPromo> ls;
     for (const ItemVenta& it : carrito.items) {
         const int idx = inv.indicePorId(it.idProducto);                       // O(1)
-        if (idx < 0) continue;
+        if (idx < 0 || static_cast<size_t>(idx) >= inv.productos.size()) continue;
         const long long pc = std::llround(inv.productos[static_cast<size_t>(idx)].precio * 100.0);
         t.subtotalC += pc * it.cantidad;
         ls.push_back({idx, it.idProducto, pc, it.cantidad});
@@ -242,7 +263,7 @@ bool finalizarVenta(Carrito& carrito, Inventario& inv, int tipoPago, int idClien
     if (carrito.items.size() > 100) { error = "Demasiados productos en el carrito."; return false; }
     for (const ItemVenta& it : carrito.items) {              // revalidar stock antes de descontar
         const int idx = inv.indicePorId(it.idProducto);
-        if (idx < 0 || inv.productos[static_cast<size_t>(idx)].stock < it.cantidad) {
+        if (idx < 0 || static_cast<size_t>(idx) >= inv.productos.size() || inv.productos[static_cast<size_t>(idx)].stock < it.cantidad) {
             error = "Stock insuficiente para el producto " + std::to_string(it.idProducto) + ".";
             return false;
         }
@@ -270,10 +291,13 @@ bool finalizarVenta(Carrito& carrito, Inventario& inv, int tipoPago, int idClien
     std::fclose(f);
     if (!ok) { error = "Error al guardar la venta."; return false; }
 
-    for (const ItemVenta& it : carrito.items)                // actualizar stock: O(k)
-        inv.productos[static_cast<size_t>(inv.indicePorId(it.idProducto))].stock -= it.cantidad;
+    for (const ItemVenta& it : carrito.items) {              // actualizar stock: O(k)
+        const int idx=inv.indicePorId(it.idProducto);
+        if(idx>=0&&static_cast<size_t>(idx)<inv.productos.size()) inv.productos[static_cast<size_t>(idx)].stock -= it.cantidad;
+    }
     if (cli) cli->deuda += t.totalC / 100.0;
-    inv.guardar(ARCHIVO_PRODUCTOS);
+    if (cli && !guardarClientes()) { error = "Venta guardada, pero no se pudo guardar clientes.dat."; }
+    if (!inv.guardar(ARCHIVO_PRODUCTOS)) error = "Venta guardada, pero no se pudo guardar datos.dat.";
 
     salida = v;
     carrito.vaciar();
@@ -293,11 +317,12 @@ std::string generarTicket(const Venta& v, const Inventario& inv, const Totales& 
     o += formatear("Cliente: %s\n", c ? c->nombre : "Cliente general");
     o += linea + "\n";
     o += formatear("%-4s %-22s %7s %9s\n", "Cant", "Producto", "P.Unit", "Importe");
-    for (int i = 0; i < v.numItems; i++) {
+    for (int i = 0; i < v.numItems && i < 100; i++) {
         const ItemVenta& it = v.items[i];
         const int idx = inv.indicePorId(it.idProducto);
-        const std::string nom = idx >= 0 ? inv.productos[static_cast<size_t>(idx)].nombre : "(producto eliminado)";
-        const double pu = idx >= 0 ? inv.productos[static_cast<size_t>(idx)].precio : 0.0;
+        const bool existe=idx>=0&&static_cast<size_t>(idx)<inv.productos.size();
+        const std::string nom = existe ? inv.productos[static_cast<size_t>(idx)].nombre : "(producto eliminado)";
+        const double pu = existe ? inv.productos[static_cast<size_t>(idx)].precio : 0.0;
         o += formatear("%-4d %-22.22s %7.2f %9.2f\n", it.cantidad, nom.c_str(), pu, it.subtotal);
     }
     o += linea + "\n";
@@ -356,7 +381,7 @@ std::string reporteDelDia(const Inventario& inv, const char* ruta, int hoy) {
     for (const Venta& v : dia)
         for (int i = 0; i < v.numItems; i++) {
             const int idx = inv.indicePorId(v.items[i].idProducto);
-            if (idx >= 0) cuenta[static_cast<size_t>(idx)] += v.items[i].cantidad;
+            if (idx >= 0 && static_cast<size_t>(idx)<cuenta.size()) cuenta[static_cast<size_t>(idx)] += v.items[i].cantidad;
         }
     std::vector<ParConteo> lista;
     for (int i = 0; i < static_cast<int>(cuenta.size()); i++)
@@ -366,8 +391,8 @@ std::string reporteDelDia(const Inventario& inv, const char* ruta, int hoy) {
     o += "\nTop 10 productos mas vendidos (Max-Heap: O(n + 10 log n)):\n";
     ParConteo pc;
     for (int k = 1; k <= 10 && heap.extraerMax(pc); k++)
-        o += formatear("  %2d. %-28.28s %5d unid.\n", k, inv.productos[static_cast<size_t>(pc.clave)].nombre,
-                       static_cast<int>(pc.cantidad));
+        if(pc.clave>=0&&(size_t)pc.clave<inv.productos.size())o += formatear("  %2d. %-28.28s %5d unid.\n", k, inv.productos[(size_t)pc.clave].nombre,static_cast<int>(pc.cantidad));
+        else o += "  (producto eliminado)\n";
     return o;
 }
 

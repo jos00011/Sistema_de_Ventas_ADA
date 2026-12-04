@@ -19,8 +19,14 @@
 
 inline HINSTANCE instancia() { return GetModuleHandleA(NULL); }
 
+inline HFONT fuenteBase() {
+    static HFONT f = CreateFontA(-13,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
+      OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,FF_DONTCARE,
+      "Segoe UI");
+    return f;
+}
 inline void fuente(HWND h, HFONT f = NULL) {
-    SendMessageA(h, WM_SETFONT, (WPARAM)(f ? f : (HFONT)GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    SendMessageA(h, WM_SETFONT, (WPARAM)(f ? f : fuenteBase()), TRUE);
 }
 inline HFONT crearFuente(int alto, bool negrita, const char* nombre = "Segoe UI") {
     return CreateFontA(-alto, 0, 0, 0, negrita ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -49,7 +55,7 @@ inline HWND crearRadio(HWND p, const char* t, int id, int x, int y, int w, int h
 inline HWND crearListView(HWND p, int id, int x, int y, int w, int h) {
     HWND lv = crearControl(p, WC_LISTVIEWA, "", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                            id, x, y, w, h, WS_EX_CLIENTEDGE);
-    ListView_SetExtendedListViewStyle(lv, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+    ListView_SetExtendedListViewStyle(lv, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     return lv;
 }
 inline void agregarColumna(HWND lv, int idx, const char* t, int ancho, bool derecha = false) {

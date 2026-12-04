@@ -257,6 +257,21 @@ public:
     size_t tamano() const { return a.size(); }
 };
 
+// MinHeap: insertar y extraerMin O(log n), construir O(n), espacio O(n).
+// El invariante padre <= hijos se conserva al subir/bajar cada elemento.
+template <class T, class Mayor>
+class MinHeap {
+    std::vector<T> a; Mayor gt;
+    void subir(size_t i) { while (i) { size_t p=(i-1)/2; if (!gt(a[p],a[i])) break; std::swap(a[p],a[i]); i=p; } }
+    void bajar(size_t i) { size_t n=a.size(); for (;;) { size_t l=2*i+1,r=l+1,m=i; if(l<n&&gt(a[m],a[l]))m=l; if(r<n&&gt(a[m],a[r]))m=r; if(m==i)break; std::swap(a[i],a[m]); i=m; } }
+public:
+    explicit MinHeap(Mayor g=Mayor()):gt(g){}
+    void construir(std::vector<T> v) { a=std::move(v); for(int i=(int)a.size()/2-1;i>=0;--i)bajar((size_t)i); }
+    void insertar(const T& x) { a.push_back(x); subir(a.size()-1); }
+    bool extraerMin(T& x) { if(a.empty())return false; x=a[0]; a[0]=a.back(); a.pop_back(); if(!a.empty())bajar(0); return true; }
+    size_t tamano() const { return a.size(); }
+};
+
 // ============================================================================
 //  ORDENAMIENTO: MergeSort (estable, O(n) memoria extra) vs QuickSort (in situ)
 //  Ambos devuelven Metricas (comparaciones, movimientos, ms) para el informe.

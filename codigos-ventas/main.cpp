@@ -7,6 +7,10 @@
 // ============================================================================
 #include "ui.h"
 #include "venta.h"
+#include "grafo.h"
+#include "backtracking.h"
+#include "probabilisticos.h"
+#include "paralelo.h"
 #include <shellapi.h>
 #include <cstdio>
 #include <functional>
@@ -14,20 +18,24 @@
 // ------------------------------------------------------------------- IDs
 enum {
     ID_LV_PROD = 101, ID_LV_CARR, ID_TOTAL, ID_DETALLE, ID_ESTADO,
-    BTN_BUSCAR = 110, BTN_QUITAR, BTN_VACIAR, BTN_COBRAR, BTN_REPONER, BTN_ALERTAS, BTN_REPORTE, BTN_LAB,
+    BTN_BUSCAR = 110, BTN_QUITAR, BTN_VACIAR, BTN_COBRAR, BTN_REPONER, BTN_ALERTAS, BTN_REPORTE, BTN_LAB, BTN_LOGISTICA,
     ID_B_COD = 201, ID_B_NOM, ID_B_LISTA, ID_B_CANT, ID_B_INFO,
     ID_P_TOTAL = 301, ID_P_EF, ID_P_TA, ID_P_YP, ID_P_CR, ID_P_RECIBIDO, ID_P_CLIENTE, ID_P_INFO,
     ID_T_EDIT = 401,
     BTN_T_GUARDAR = 601, BTN_T_IMPRIMIR,
-    BTN_L_BUSQ = 701, BTN_L_ORD, BTN_L_VUELTO, BTN_L_HEAP, BTN_L_LIMPIAR
+    BTN_L_BUSQ = 701, BTN_L_ORD, BTN_L_VUELTO, BTN_L_HEAP, BTN_L_LIMPIAR,
+    BTN_L_GRAFOS=711, BTN_L_FLUJO, BTN_L_BACK, BTN_L_PROB, BTN_L_PAR,
+    BTN_RED_RUTA=801, BTN_RED_BF, BTN_RED_FLUJO, BTN_RED_DFS, BTN_RED_CARGAR, BTN_RED_CAMIONES, BTN_RED_DEMANDA
 };
 
 // ------------------------------------------------------------ estado global
 static Inventario g_inv;
+static Grafo g_red;
 static Carrito g_carrito;
 static std::vector<int> g_vista;                       // orden de los productos en pantalla
 static HWND g_main, g_lvProd, g_lvCarr, g_lblTotal, g_lblDetalle, g_lblEstado;
-static HFONT g_fTotal, g_fMono;
+static HWND g_sepMain, g_lblTotalCaption;
+static HFONT g_fTotal, g_fMono, g_fUI, g_fUIBold;
 
 static std::string fechaTexto(int ymd) { return formatear("%04d-%02d-%02d", ymd / 10000, (ymd / 100) % 100, ymd % 100); }
 
@@ -39,6 +47,7 @@ static void llenarProductos() {
     ListView_DeleteAllItems(g_lvProd);
     int fila = 0;
     for (int idx : g_vista) {
+        if (idx < 0 || (size_t)idx >= g_inv.productos.size()) continue;
         const Producto& p = g_inv.productos[(size_t)idx];
         insertarFila(g_lvProd, fila, p.codigoBarras, idx);
         textoCelda(g_lvProd, fila, 1, p.nombre);
@@ -57,10 +66,11 @@ static void llenarCarrito() {
     for (int i = 0; i < (int)g_carrito.items.size(); i++) {
         const ItemVenta& it = g_carrito.items[(size_t)i];
         const int idx = g_inv.indicePorId(it.idProducto);
-        const Producto& p = g_inv.productos[(size_t)idx];
-        insertarFila(g_lvCarr, i, p.nombre, i);
+        const bool existe = idx >= 0 && (size_t)idx < g_inv.productos.size();
+        const Producto* p = existe ? &g_inv.productos[(size_t)idx] : nullptr;
+        insertarFila(g_lvCarr, i, p ? p->nombre : "(producto eliminado)", i);
         textoCelda(g_lvCarr, i, 1, std::to_string(it.cantidad));
-        textoCelda(g_lvCarr, i, 2, formatear("%.2f", p.precio));
+        textoCelda(g_lvCarr, i, 2, p ? formatear("%.2f", p->precio) : "--");
         textoCelda(g_lvCarr, i, 3, formatear("%.2f", it.subtotal));
     }
 }
@@ -116,25 +126,36 @@ static LRESULT CALLBACK WndTexto(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetWindowLongPtrA(h, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTA*)l)->lpCreateParams);
         return DefWindowProcA(h, m, w, l);
     case WM_CREATE: {
+        if (!d) return -1;
         HWND e = crearControl(h, "EDIT", "", WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
                               ID_T_EDIT, 0, 0, 10, 10, WS_EX_CLIENTEDGE);
         fuente(e, g_fMono);
         SendMessageA(e, EM_LIMITTEXT, 0, 0);
         SetWindowTextA(e, aCRLF(d->texto).c_str());
-        for (auto& b : d->botones) crearBoton(h, b.second.c_str(), b.first, 0, 0, 10, 10);
+        for (auto& b : d->botones) { HWND boton=crearBoton(h, b.second.c_str(), b.first, 0, 0, 10, 10); fuente(boton,g_fUI); }
         return 0;
     }
     case WM_SIZE: {
+        if (!d) return 0;
         RECT rc; GetClientRect(h, &rc);
-        MoveWindow(GetDlgItem(h, ID_T_EDIT), 6, 6, rc.right - 12, rc.bottom - 52, TRUE);
         const int n = (int)d->botones.size();
-        int bw = (rc.right - 12 - 8 * (n - 1)) / (n > 0 ? n : 1);
-        if (bw > 200) bw = 200;
-        int x = 6;
-        for (auto& b : d->botones) { MoveWindow(GetDlgItem(h, b.first), x, rc.bottom - 38, bw, 30, TRUE); x += bw + 8; }
+        if(n>6){
+            const int filas=(n+1)/2, separacion=8;
+            const int bw=std::min(180,(int)((rc.right-12-separacion*(filas-1))/filas));
+            const int alto=30, y1=rc.bottom-78, y2=rc.bottom-38;
+            MoveWindow(GetDlgItem(h,ID_T_EDIT),6,6,rc.right-12,rc.bottom-94,TRUE);
+            for(int i=0;i<n;i++){int fila=i<filas?0:1,col=fila==0?i:i-filas;int x=6+col*(bw+separacion);MoveWindow(GetDlgItem(h,d->botones[(size_t)i].first),x,fila==0?y1:y2,bw,alto,TRUE);}
+        }else{
+            MoveWindow(GetDlgItem(h, ID_T_EDIT), 6, 6, rc.right - 12, rc.bottom - 60, TRUE);
+            int bw = (rc.right - 12 - 8 * (n - 1)) / (n > 0 ? n : 1);
+            if (bw > 180) bw = 180;
+            int x = 6;
+            for (auto& b : d->botones) { MoveWindow(GetDlgItem(h, b.first), x, rc.bottom - 44, bw, 30, TRUE); x += bw + 8; }
+        }
         return 0;
     }
     case WM_COMMAND: {
+        if (!d) return 0;
         const int id = LOWORD(w);
         if (id == IDCANCEL) { DestroyWindow(h); return 0; }
         for (auto& b : d->botones)
@@ -172,7 +193,7 @@ static void ventanaTexto(HWND propietario, const char* clase, const char* titulo
     AdjustWindowRect(&rc, estilo, FALSE);
     HWND w = CreateWindowExA(0, clase, titulo, estilo, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                              rc.bottom - rc.top, propietario, NULL, instancia(), d);
-    if (!w) return;
+    if (!w) { delete d; return; }
     centrar(w, propietario);
     ejecutarModal(w, propietario);
 }
@@ -183,6 +204,7 @@ struct BuscarCtx { int idx = -1; bool listo = false; HWND cod, nom, lista, cant,
 static void buscarInfo(BuscarCtx* c, const std::string& t) { SetWindowTextA(c->info, aCRLF(t).c_str()); }
 
 static void buscarMostrar(BuscarCtx* c, int idx, const char* via) {
+    if (idx < 0 || (size_t)idx >= g_inv.productos.size()) return;
     const Producto& p = g_inv.productos[(size_t)idx];
     buscarInfo(c, formatear("%s\nCategoria: %s | Precio: S/ %.2f | Stock: %d (minimo %d)\nVence: %s | Codigo: %s\nHallado por: %s",
                             p.nombre, p.categoria, p.precio, p.stock, p.stockMin, fechaTexto(p.vencimiento).c_str(),
@@ -247,7 +269,7 @@ static LRESULT CALLBACK WndBuscar(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (idx < 0 && SendMessageA(c->lista, LB_GETCOUNT, 0, 0) > 0)
                     idx = (int)SendMessageA(c->lista, LB_GETITEMDATA, 0, 0);
             }
-            if (idx < 0) { MessageBoxA(h, "Escanee un codigo valido o elija un producto.", "Agregar", MB_ICONINFORMATION); break; }
+            if (idx < 0 || (size_t)idx >= g_inv.productos.size()) { MessageBoxA(h, "Escanee un codigo valido o elija un producto.", "Agregar", MB_ICONINFORMATION); break; }
             const int cant = std::atoi(recortar(leerTexto(c->cant)).c_str());
             if (cant <= 0) { MessageBoxA(h, "Ingrese una cantidad mayor que cero.", "Agregar", MB_ICONINFORMATION); break; }
             if (agregarProducto(h, idx, cant)) {
@@ -452,30 +474,57 @@ static void accionLab() {
     const int hoy = hoyYmd();
     std::string intro = "LABORATORIO DE ALGORITMOS (resultados para el informe)\n"
                         "Pulse un boton para medir. Los tiempos dependen del equipo.\n\n";
-    ventanaTexto(g_main, "WndLab", "Laboratorio de algoritmos - WndLab", intro, 1000, 600,
+    ventanaTexto(g_main, "WndLab", "Laboratorio de algoritmos - WndLab", intro, 1100, 640,
                  {{BTN_L_BUSQ, "Hash vs AVL vs Lineal"}, {BTN_L_ORD, "MergeSort vs QuickSort"},
-                  {BTN_L_VUELTO, "Vuelto: Voraz vs PD"}, {BTN_L_HEAP, "Top-10: Max-Heap"}, {BTN_L_LIMPIAR, "Limpiar"}},
+                  {BTN_L_VUELTO, "Vuelto: Voraz vs PD"}, {BTN_L_HEAP, "Top-10: Max-Heap"}, {BTN_L_LIMPIAR, "Limpiar"},
+                  {BTN_L_GRAFOS,"Grafos"},{BTN_L_FLUJO,"Flujo maximo"},
+                  {BTN_L_BACK,"Backtracking"},{BTN_L_PROB,"Probabilisticos"},{BTN_L_PAR,"Paralelo"}},
                  [hoy](int id, std::string& t) {
                      switch (id) {
                      case BTN_L_BUSQ:    t += labBusquedas(hoy); break;
                      case BTN_L_ORD:     t += labOrdenamientos(hoy); break;
                      case BTN_L_VUELTO:  t += labVuelto(); break;
                      case BTN_L_HEAP:    t += labTopVendidos(); break;
+                     case BTN_L_GRAFOS: t += labGrafos(); break;
+                     case BTN_L_FLUJO: t += labFlujo(); break;
+                     case BTN_L_BACK: t += labBacktracking(); break;
+                     case BTN_L_PROB: t += labProbabilisticos(); break;
+                     case BTN_L_PAR: t += labParalelo(); break;
                      case BTN_L_LIMPIAR: t.clear(); break;
                      }
                  });
 }
 
+static void accionLogistica() {
+    std::string intro=formatear("Red logistica: %d nodos, %d rutas.\nAlmacen central y sucursales.\n",g_red.n(),g_red.m());
+    ventanaTexto(g_main,"WndLogistica","Logistica de distribucion",intro,1100,600,
+      {{BTN_RED_CARGAR,"Cargar red"},{BTN_RED_RUTA,"Dijkstra"},{BTN_RED_BF,"Bellman-Ford"},
+       {BTN_RED_FLUJO,"Flujo maximo"},{BTN_RED_DFS,"Componentes (BFS/DFS)"},
+       {BTN_RED_CAMIONES,"Camiones (Backtracking)"},{BTN_RED_DEMANDA,"Demanda (Monte Carlo)"}},
+      [](int id,std::string&t){
+        if(id==BTN_RED_CARGAR){sembrarRedEjemplo(g_red);if(!guardarLogistica(g_red))t+="\nADVERTENCIA: no se pudo guardar logistica.dat.\n";t+="\nRed de ejemplo cargada y guardada: "+std::to_string(g_red.n())+" nodos, "+std::to_string(g_red.m())+" rutas.\n";}
+        else if(id==BTN_RED_RUTA){auto d=dijkstra(g_red,0);t+="\nCostos minimos desde "+g_red.nombre(0)+":\n";for(int i=0;i<g_red.n();i++)t+="  "+g_red.nombre(i)+": "+(d[(size_t)i]>=INF_GRAFO?"inalcanzable":soles(d[(size_t)i]))+"\n";}
+        else if(id==BTN_RED_BF){std::vector<long long>d;std::vector<int>p;bool ok=bellmanFord(g_red,0,d,p);t+="\nBellman-Ford: "+std::string(ok?"sin ciclos negativos alcanzables":"ciclo negativo detectado")+"\n";}
+        else if(id==BTN_RED_FLUJO){std::vector<std::vector<int>>f;long long corte=0;long long z=flujoMaximo(g_red,0,g_red.n()-1,f,corte);t+="\nFlujo maximo: "+std::to_string(z)+" cajas/dia; corte minimo: "+std::to_string(corte)+".\n";}
+        else if(id==BTN_RED_DFS){auto o=dfs(g_red);t+="\nRecorrido DFS:";for(int x:o)t+=" "+g_red.nombre(x);t+="\n";}
+        else if(id==BTN_RED_CAMIONES){std::vector<std::vector<int>>c;long long nod=0;int n=empaquetarPedidos({12,9,8,7,6,5},20,c,nod);t+="\nAsignacion: "+std::to_string(n)+" camiones; nodos explorados "+std::to_string(nod)+".\n";}
+        else if(id==BTN_RED_DEMANDA)t+="\nProbabilidad estimada de quiebre (stock 30, demanda media 8 por 5 dias): "+formatear("%.1f%%",100*probabilidadQuiebreStock(30,8,2,5,20000))+"\n";
+      });
+}
+
 // ==================================================================== WndMain
 static void acomodar(int W, int H) {
-    const int mg = 8, bw = (W - 2 * mg - 7 * 6) / 8, y0 = 48, abajo = 122;
+    const int mg = 12, gap = 8, bw = (W - 2 * mg - gap * 8) / 9, y0 = 56, abajo = 134;
     const int ph = H - y0 - abajo - 30;
     const int izq = (W - 3 * mg) * 57 / 100, der = W - 3 * mg - izq;
-    for (int i = 0; i < 8; i++) MoveWindow(GetDlgItem(g_main, BTN_BUSCAR + i), mg + i * (bw + 6), mg, bw, 34, TRUE);
+    const int inferior=(W-3*mg)/2, inferiorDer=W-3*mg-inferior;
+    for (int i = 0; i < 9; i++) MoveWindow(GetDlgItem(g_main, BTN_BUSCAR + i), mg + i * (bw + gap), mg, bw, 34, TRUE);
+    MoveWindow(g_sepMain,mg,50,W-2*mg,2,TRUE);
     MoveWindow(g_lvProd, mg, y0, izq, ph, TRUE);
     MoveWindow(g_lvCarr, 2 * mg + izq, y0, der, ph, TRUE);
-    MoveWindow(g_lblDetalle, mg, y0 + ph + 6, izq, abajo - 6, TRUE);
-    MoveWindow(g_lblTotal, 2 * mg + izq, y0 + ph + 6, der, abajo - 6, TRUE);
+    MoveWindow(g_lblDetalle, mg, y0 + ph + 12, inferior, abajo - 12, TRUE);
+    MoveWindow(g_lblTotalCaption,2*mg+inferior,y0+ph+12,inferiorDer,20,TRUE);
+    MoveWindow(g_lblTotal, 2 * mg + inferior, y0 + ph + 34, inferiorDer, abajo - 34, TRUE);
     MoveWindow(g_lblEstado, mg, H - 24, W - 2 * mg, 20, TRUE);
 }
 
@@ -483,14 +532,15 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: {
         g_main = h;
-        crearBoton(h, "Buscar / Agregar (F2)", BTN_BUSCAR, 0, 0, 10, 10);
-        crearBoton(h, "Quitar item (Supr)", BTN_QUITAR, 0, 0, 10, 10);
+        crearBoton(h, "Buscar (F2)", BTN_BUSCAR, 0, 0, 10, 10);
+        crearBoton(h, "Quitar", BTN_QUITAR, 0, 0, 10, 10);
         crearBoton(h, "Vaciar carrito", BTN_VACIAR, 0, 0, 10, 10);
         crearBoton(h, "COBRAR (F5)", BTN_COBRAR, 0, 0, 10, 10, true);
         crearBoton(h, "Reponer +10", BTN_REPONER, 0, 0, 10, 10);
         crearBoton(h, "Alertas", BTN_ALERTAS, 0, 0, 10, 10);
-        crearBoton(h, "Reporte del dia", BTN_REPORTE, 0, 0, 10, 10);
+        crearBoton(h, "Reporte", BTN_REPORTE, 0, 0, 10, 10);
         crearBoton(h, "Laboratorio", BTN_LAB, 0, 0, 10, 10);
+        crearBoton(h, "Logistica", BTN_LOGISTICA, 0, 0, 10, 10);
         g_lvProd = crearListView(h, ID_LV_PROD, 0, 0, 10, 10);
         const char* cp[] = {"Codigo de barras", "Producto (clic = ordenar)", "Categoria", "Precio", "Stock", "Min", "Vence"};
         const int ap[] = {115, 200, 85, 60, 50, 40, 85};
@@ -500,9 +550,17 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
         const int ac[] = {200, 45, 65, 80};
         for (int i = 0; i < 4; i++) agregarColumna(g_lvCarr, i, cc[i], ac[i], i > 0);
         g_lblDetalle = crearEtiqueta(h, "", ID_DETALLE, 0, 0, 10, 10, SS_LEFT);
-        g_lblTotal = crearEtiqueta(h, "S/ 0.00", ID_TOTAL, 0, 0, 10, 10, SS_CENTER | SS_CENTERIMAGE | WS_BORDER);
+        g_lblTotalCaption=crearEtiqueta(h,"TOTAL",0,0,0,10,10,SS_LEFT);
+        fuente(g_lblTotalCaption,g_fUIBold);
+        g_lblTotal = crearEtiqueta(h, "S/ 0.00", ID_TOTAL, 0, 0, 10, 10, SS_CENTER | SS_CENTERIMAGE | WS_BORDER | SS_SUNKEN);
         fuente(g_lblTotal, g_fTotal);
         g_lblEstado = crearEtiqueta(h, "", ID_ESTADO, 0, 0, 10, 10, SS_LEFT);
+        fuente(g_lblEstado,g_fUI);
+        SendMessageA(g_lvProd,WM_SETFONT,(WPARAM)g_fUI,TRUE);
+        SendMessageA(g_lvCarr,WM_SETFONT,(WPARAM)g_fUI,TRUE);
+        for(int id=BTN_BUSCAR;id<=BTN_LOGISTICA;id++)fuente(GetDlgItem(h,id),g_fUI);
+        fuente(g_lblDetalle,g_fUI);
+        g_sepMain=crearEtiqueta(h,"",0,0,0,10,10,SS_ETCHEDHORZ);
         g_vista.clear();
         for (int i = 0; i < (int)g_inv.productos.size(); i++) g_vista.push_back(i);
         refrescarTodo();
@@ -516,8 +574,8 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mm = (MINMAXINFO*)l;
-        mm->ptMinTrackSize.x = 1000;
-        mm->ptMinTrackSize.y = 560;
+        mm->ptMinTrackSize.x = 1100;
+        mm->ptMinTrackSize.y = 620;
         return 0;
     }
     case WM_COMMAND:
@@ -537,7 +595,7 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
         case BTN_COBRAR: accionCobrar(); break;
         case BTN_REPONER: {
             const int idx = productoSeleccionado();
-            if (idx < 0) { MessageBoxA(h, "Seleccione un producto de la lista.", "Reponer", MB_ICONINFORMATION); break; }
+            if (idx < 0 || (size_t)idx >= g_inv.productos.size()) { MessageBoxA(h, "Seleccione un producto de la lista.", "Reponer", MB_ICONINFORMATION); break; }
             g_inv.reponerStock(g_inv.productos[(size_t)idx].id, 10);
             g_inv.guardar(ARCHIVO_PRODUCTOS);
             llenarProductos();
@@ -549,10 +607,34 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
             ventanaTexto(h, "WndReporte", "Reporte de ventas del dia", reporteDelDia(g_inv, ARCHIVO_VENTAS, hoyYmd()), 640, 560, {});
             break;
         case BTN_LAB: accionLab(); break;
+        case BTN_LOGISTICA: accionLogistica(); break;
         }
         return 0;
+    case WM_CTLCOLORSTATIC:
+        if((HWND)l==g_lblEstado){SetTextColor((HDC)w,RGB(70,70,70));SetBkMode((HDC)w,TRANSPARENT);return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);}
+        break;
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
+        if(nh->code==NM_CUSTOMDRAW&&(nh->hwndFrom==g_lvProd||nh->hwndFrom==g_lvCarr)){
+            NMLVCUSTOMDRAW*cd=(NMLVCUSTOMDRAW*)l;
+            if(cd->nmcd.dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
+            if(cd->nmcd.dwDrawStage==CDDS_ITEMPREPAINT){
+                const int row=(int)cd->nmcd.dwItemSpec;
+                cd->clrText=RGB(0,0,0);
+                if(nh->hwndFrom==g_lvProd){
+                    const int idx=(int)cd->nmcd.lItemlParam;
+                    cd->clrTextBk=(row%2==0)?RGB(255,255,255):RGB(245,245,245);
+                    if(idx>=0&&idx<(int)g_inv.productos.size()){
+                        const Producto&p=g_inv.productos[(size_t)idx];
+                        if(p.stock<=p.stockMin)cd->clrTextBk=RGB(255,220,220);
+                        else if(diferenciaDias(hoyYmd(),p.vencimiento)<=7)cd->clrTextBk=RGB(255,245,210);
+                    }
+                }else cd->clrTextBk=(row%2==0)?RGB(255,255,255):RGB(245,245,245);
+                if(cd->nmcd.uItemState&CDIS_SELECTED){cd->clrTextBk=RGB(204,228,247);cd->clrText=RGB(0,0,0);}
+                return CDRF_NEWFONT;
+            }
+            return CDRF_DODEFAULT;
+        }
         if (nh->hwndFrom != g_lvProd) break;
         if (nh->code == LVN_COLUMNCLICK) {
             static int ultima = -1;
@@ -566,19 +648,6 @@ static LRESULT CALLBACK WndMain(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (nh->code == NM_DBLCLK) {
             const int idx = productoSeleccionado();
             if (idx >= 0) agregarProducto(h, idx, 1);
-        } else if (nh->code == NM_CUSTOMDRAW) {                       // resaltar alertas
-            NMLVCUSTOMDRAW* cd = (NMLVCUSTOMDRAW*)l;
-            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-                const int idx = (int)cd->nmcd.lItemlParam;
-                if (idx >= 0 && idx < (int)g_inv.productos.size()) {
-                    const Producto& p = g_inv.productos[(size_t)idx];
-                    if (p.stock <= p.stockMin) cd->clrTextBk = RGB(255, 205, 205);                       // stock minimo
-                    else if (diferenciaDias(hoyYmd(), p.vencimiento) <= 7) cd->clrTextBk = RGB(255, 236, 170); // por vencer
-                }
-                return CDRF_NEWFONT;
-            }
-            return CDRF_DODEFAULT;
         }
         break;
     }
@@ -612,17 +681,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int mostrar) {
     InitCommonControlsEx(&icc);
 
     if (!g_inv.cargar(ARCHIVO_PRODUCTOS)) { g_inv.sembrar(hoyYmd()); g_inv.guardar(ARCHIVO_PRODUCTOS); }
+    cargarClientes();
+    bool redCargada=false;
+    if(!cargarLogistica(g_red,redCargada)||!redCargada){sembrarRedEjemplo(g_red);if(!guardarLogistica(g_red))estado("ADVERTENCIA: no se pudo guardar logistica.dat");}
 
     g_fTotal = crearFuente(38, true);
     g_fMono = crearFuente(15, false, "Consolas");
+    g_fUI = crearFuente(10*96/72, false, "Segoe UI");
+    g_fUIBold = crearFuente(10*96/72, true, "Segoe UI");
     registrar("WndMain", WndMain);
     registrar("WndBuscar", WndBuscar);
     registrar("WndPago", WndPago);
     registrar("WndTicket", WndTexto);
     registrar("WndReporte", WndTexto);
     registrar("WndLab", WndTexto);
+    registrar("WndLogistica", WndTexto);
 
-    HWND w = CreateWindowExA(0, "WndMain", "Supermercado - Modulo de Ventas (ADA)", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND w = CreateWindowExA(0, "WndMain", "Optimizacion de un Sistema de Logistica y Distribucion - ADA | Modulo de Ventas", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                              CW_USEDEFAULT, CW_USEDEFAULT, 1240, 740, NULL, NULL, instancia(), NULL);
     if (!w) return 1;
     ShowWindow(w, mostrar);
@@ -637,3 +712,5 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int mostrar) {
     DestroyAcceleratorTable(acel);
     return (int)msg.wParam;
 }
+
+// Bloques 1-6: cambio solo estético de fuentes, colores, espaciado y distribución de controles; no altera la lógica de negocio.

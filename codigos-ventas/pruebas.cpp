@@ -1,5 +1,11 @@
 // Pruebas de consola de la logica (sin WinAPI):  g++ -std=c++17 -O2 -Wall -Wextra -o pruebas pruebas.cpp producto.cpp venta.cpp
+// Complejidad: cobertura de algoritmos mediante casos deterministas. Sílabo ADA semanas 1-17. Correctitud: cada chk compara resultados con invariantes y referencias conocidas.
 #include "venta.h"
+#include <algorithm>
+#include "grafo.h"
+#include "backtracking.h"
+#include "probabilisticos.h"
+#include "paralelo.h"
 #include <cstdio>
 #include <iostream>
 #include <random>
@@ -69,8 +75,12 @@ int main() {
         ParConteo p; std::vector<long long> sal;
         while (h.extraerMax(p)) sal.push_back(p.cantidad);
         chk(sal == std::vector<long long>({90, 90, 50, 7, 5, 1}), "Max-Heap extrae en orden descendente");
+        struct MayorInt { bool operator()(int a,int b) const { return a>b; } };
+        MinHeap<int,MayorInt> mh; mh.construir({8,2,7,1}); mh.insertar(0); std::vector<int> ms; int z=0; while(mh.extraerMin(z))ms.push_back(z);
+        chk(ms==std::vector<int>({0,1,2,7,8}),"Min-Heap construye e inserta en orden ascendente");
     }
 
+    {std::vector<int> ordenados(10000);for(int i=0;i<10000;i++)ordenados[(size_t)i]=i;quickSortAleatorio(ordenados,42);chk(std::is_sorted(ordenados.begin(),ordenados.end()),"quicksort aleatorio ordena 10000 elementos sin desbordar pila");}
     std::puts("== Carrito, promociones e IGV ==");
     Carrito c;
     std::string err;
@@ -101,6 +111,7 @@ int main() {
     }
 
     std::puts("== Credito ==");
+    chk(nombreProductoSeguro(inv, -999) == "(producto eliminado)", "nombreProductoSeguro protege producto eliminado");
     std::string mot;
     chk(validarCredito(*buscarCliente(1), 10000, mot), "Juan: credito aprobado");
     chk(!validarCredito(*buscarCliente(2), 1000, mot), "Maria: rechazada por historial (puntaje 0)");
@@ -127,10 +138,39 @@ int main() {
     chk(finalizarVenta(cc, inv, PAGO_CREDITO, 1, tc, v2, err) && std::abs(buscarCliente(1)->deuda - 129.0) < 0.001, "venta a credito suma la deuda del cliente");
     Carrito cd; cd.agregar(inv, 2, 2, err);
     chk(!finalizarVenta(cd, inv, PAGO_CREDITO, 2, tc, v2, err), "credito rechazado para Maria al finalizar");
+    chk(guardarClientes() && cargarClientes() && buscarCliente(1) && std::abs(buscarCliente(1)->deuda - 129.0) < 0.001, "clientes.dat guarda y carga la deuda");
+    std::remove(ARCHIVO_CLIENTES);
+
+    std::puts("== Pruebas unidad 2 ==");
+    Grafo g; for(int i=0;i<4;i++)g.agregarNodo(std::to_string(i));
+    g.agregarArista(0,1,2,3,true); g.agregarArista(1,2,3,2,true); g.agregarArista(0,3,8,1,true);
+    auto rb=bfs(g,0); std::vector<long long>bd; std::vector<int>bp;
+    chk(rb.dist[2]==2 && dfs(g).size()==4,"BFS/DFS recorren grafo conocido");
+    chk(componentesConexas(g).size()==1,"componentes conexas identifica el grupo conectado");
+    chk(bellmanFord(g,0,bd,bp)&&dijkstra(g,0)==bd,"Dijkstra coincide con Bellman-Ford");
+    Grafo gn;gn.agregarNodo("a");gn.agregarNodo("b");gn.agregarArista(0,1,-2,1,true);gn.agregarArista(1,0,1,1,true);
+    chk(!bellmanFord(gn,0,bd,bp),"Bellman-Ford detecta ciclo negativo");
+    Grafo gf;for(int i=0;i<4;i++)gf.agregarNodo(std::to_string(i));gf.agregarArista(0,1,0,3,true);gf.agregarArista(0,2,0,2,true);gf.agregarArista(1,2,0,1,true);gf.agregarArista(1,3,0,2,true);gf.agregarArista(2,3,0,3,true);std::vector<std::vector<int>>ff;long long corte=0;
+    chk(flujoMaximo(gf,0,3,ff,corte)==5,"Edmonds-Karp en red de cuatro nodos");
+    Grafo rg; sembrarRedEjemplo(rg); bool red=false; const char* rutaLog="prueba_logistica.dat";
+    chk(guardarLogistica(rg,rutaLog)&&cargarLogistica(g,red,rutaLog)&&red&&g.n()==6,"logistica.dat guarda y carga nodos y aristas");std::remove(rutaLog);
+    std::vector<int>reinas;long long nodos=0;chk(nReinas(8,reinas,nodos)&&reinas.size()==8,"N-reinas encuentra solución");
+    bool valida=true;for(size_t i=0;i<reinas.size();i++)for(size_t j=i+1;j<reinas.size();j++)valida=valida&&reinas[i]!=reinas[j]&&std::abs(reinas[i]-reinas[j])!=(int)(j-i);chk(valida,"N-reinas no repite columna ni diagonal");
+    std::vector<std::vector<int>>sdk={{5,3,0,0,7,0,0,0,0},{6,0,0,1,9,5,0,0,0},{0,9,8,0,0,0,0,6,0},{8,0,0,0,6,0,0,0,3},{4,0,0,8,0,3,0,0,1},{7,0,0,0,2,0,0,0,6},{0,6,0,0,0,0,2,8,0},{0,0,0,4,1,9,0,0,5},{0,0,0,0,8,0,0,7,9}};
+    chk(resolverSudoku(sdk,nodos)&&sdk[0][2]==4&&sdk[8][0]==3,"Sudoku resuelto con heurística de celda restringida");
+    std::vector<std::vector<int>>camiones;chk(empaquetarPedidos({8,7,6,5,4},15,camiones,nodos)==2&&camiones.size()==2,"bin packing minimiza camiones en caso conocido");
+    std::vector<int>qs={4,1,8,2,9,3,7,5,6};quickSortAleatorio(qs);chk(std::is_sorted(qs.begin(),qs.end()),"quicksort aleatorio ordena");
+    chk(monteCarloPi(100000,7)>3.0&&monteCarloPi(100000,7)<3.3,"Monte Carlo pi en rango razonable");
+    chk(probabilidadQuiebreStock(10,3,1,5,1000)>=0&&probabilidadQuiebreStock(10,3,1,5,1000)<=1,"probabilidad de quiebre en [0,1]");
+    std::vector<int>par={5,2,4,1};mergeSortParalelo(par,2);chk(std::is_sorted(par.begin(),par.end()),"merge sort paralelo ordena");
+    chk(monteCarloPiParalelo(100000,4)>3.0&&monteCarloPiParalelo(100000,4)<3.3,"Monte Carlo paralelo en rango");
+    double a1=probabilidadQuiebreStock(30,8,2,5,20000,1),a2=probabilidadQuiebreStock(30,8,2,5,20000,2);chk(a1>=0&&a1<=1&&a2>=0&&a2<=1&&a1!=a2,"probabilidadQuiebreStock usa la semilla");
+    chk(labGrafos().find("Dijkstra")!=std::string::npos,"labGrafos devuelve texto");chk(labFlujo().find("Edmonds-Karp")!=std::string::npos,"labFlujo devuelve texto");chk(labBacktracking().find("N-reinas")!=std::string::npos,"labBacktracking devuelve texto");chk(labProbabilisticos().find("Monte Carlo")!=std::string::npos,"labProbabilisticos devuelve texto");{std::string lp=labParalelo();chk(lp.find("Speedup")!=std::string::npos||lp.find("speedup")!=std::string::npos,"labParalelo devuelve speedup");}
     std::remove(ARCHIVO_VENTAS); std::remove(ARCHIVO_PRODUCTOS);
 
     std::puts("\n== Laboratorio (resumen) ==");
-    std::cout << labBusquedas(hoy) << labOrdenamientos(hoy) << labVuelto() << labTopVendidos();
+    std::cout << labBusquedas(hoy) << labOrdenamientos(hoy) << labVuelto() << labTopVendidos()
+              << labGrafos() << labFlujo() << labBacktracking() << labProbabilisticos() << labParalelo();
 
     std::printf("Resultado: %d correctas, %d con fallo\n", ok, fallo);
     return fallo == 0 ? 0 : 1;

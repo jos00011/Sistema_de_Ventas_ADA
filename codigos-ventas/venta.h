@@ -10,6 +10,7 @@
 constexpr int IGV_PORC = 18;
 constexpr const char* ARCHIVO_PRODUCTOS = "datos.dat";
 constexpr const char* ARCHIVO_VENTAS    = "ventas.dat";
+constexpr const char* ARCHIVO_CLIENTES  = "clientes.dat";
 
 struct ItemVenta {
     int    idProducto;
@@ -40,6 +41,9 @@ struct Cliente {
     int    moras;
 };
 std::vector<Cliente>& listaClientes();
+bool cargarClientes(const char* ruta = ARCHIVO_CLIENTES);
+bool guardarClientes(const char* ruta = ARCHIVO_CLIENTES);
+std::string nombreProductoSeguro(const Inventario& inv, int id);
 const Cliente* buscarCliente(int id);
 // Regla: puntaje = pagosATiempo - 3*moras >= 5 y deuda + compra <= limite.
 bool validarCredito(const Cliente& c, long long totalCentimos, std::string& motivo);
